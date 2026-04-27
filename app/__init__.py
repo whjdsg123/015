@@ -2,6 +2,7 @@ from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager
 from config import Config
+import atexit
 
 db = SQLAlchemy()
 login_manager = LoginManager()
@@ -35,6 +36,11 @@ def create_app(config_class=Config):
     
     from app.notifications import notifications as notifications_blueprint
     app.register_blueprint(notifications_blueprint, url_prefix='/notifications')
+    
+    with app.app_context():
+        from app.scheduler import init_scheduler, shutdown_scheduler
+        init_scheduler(app)
+        atexit.register(lambda: shutdown_scheduler())
     
     return app
 

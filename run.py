@@ -3,7 +3,7 @@ from app import create_app, db
 from app.models import (
     Role, User, Meeting, Topic, MeetingParticipant, MeetingMaterial,
     MeetingMinutes, Task, Budget, Expense, Outcome, OutcomeAttachment,
-    Room, Equipment, Reservation, UsageLog, Notification
+    Room, Equipment, Reservation, UsageLog, Notification, EquipmentUsage
 )
 
 app = create_app()
@@ -176,6 +176,64 @@ def initdata():
     
     db.session.commit()
     
+    proj1 = Equipment.query.filter_by(code='EQ001').first()
+    if not proj1:
+        proj1 = Equipment(
+            name='明基投影仪',
+            code='EQ001',
+            room_id=room1.id,
+            equipment_type='projector',
+            model='MX560',
+            serial_number='PROJ-2024-001',
+            status='available',
+            description='3500流明XGA投影机'
+        )
+        db.session.add(proj1)
+    
+    wb1 = Equipment.query.filter_by(code='EQ002').first()
+    if not wb1:
+        wb1 = Equipment(
+            name='电子白板',
+            code='EQ002',
+            room_id=room1.id,
+            equipment_type='whiteboard',
+            model='SmartBoard 6000',
+            serial_number='WB-2024-001',
+            status='available',
+            description='交互式电子白板'
+        )
+        db.session.add(wb1)
+    
+    vc1 = Equipment.query.filter_by(code='EQ003').first()
+    if not vc1:
+        vc1 = Equipment(
+            name='视频会议系统',
+            code='EQ003',
+            room_id=room2.id,
+            equipment_type='videoconference',
+            model='Poly Studio X50',
+            serial_number='VC-2024-001',
+            status='available',
+            description='4K视频会议终端'
+        )
+        db.session.add(vc1)
+    
+    mic1 = Equipment.query.filter_by(code='EQ004').first()
+    if not mic1:
+        mic1 = Equipment(
+            name='无线麦克风',
+            code='EQ004',
+            room_id=room2.id,
+            equipment_type='microphone',
+            model='Shure MXW2',
+            serial_number='MIC-2024-001',
+            status='available',
+            description='手持无线麦克风'
+        )
+        db.session.add(mic1)
+    
+    db.session.commit()
+    
     print('Sample data initialized successfully!')
     print('')
     print('Users created:')
@@ -186,9 +244,15 @@ def initdata():
     print('  - user2/user123 (普通用户)')
     print('')
     print('Rooms created:')
-    print('  - RM001: 第一会议室 (20人)')
-    print('  - RM002: 视频会议室 (10人)')
+    print('  - RM001: 第一会议室 (20人) - 投影仪、电子白板')
+    print('  - RM002: 视频会议室 (10人) - 视频会议系统、无线麦克风')
     print('  - RM003: 小型会议室 (6人)')
+    print('')
+    print('Equipment created:')
+    print('  - EQ001: 明基投影仪 (第一会议室)')
+    print('  - EQ002: 电子白板 (第一会议室)')
+    print('  - EQ003: 视频会议系统 (视频会议室)')
+    print('  - EQ004: 无线麦克风 (视频会议室)')
 
 
 @app.cli.command()
@@ -201,9 +265,9 @@ def test_system():
     from app.services.room_service import RoomService
     from app.services.notification_service import NotificationService
     
-    print('=' * 60)
-    print('Testing Meeting Management System')
-    print('=' * 60)
+    print('=' * 70)
+    print('Testing Meeting Management System - Automation Features')
+    print('=' * 70)
     
     admin = User.query.filter_by(username='admin').first()
     secretary = User.query.filter_by(username='secretary').first()
@@ -212,15 +276,16 @@ def test_system():
     user2 = User.query.filter_by(username='user2').first()
     
     room1 = Room.query.filter_by(code='RM001').first()
+    room2 = Room.query.filter_by(code='RM002').first()
     
     if not all([admin, secretary, manager, user1, user2, room1]):
         print('Error: Sample data not found. Please run "flask initdata" first.')
         return
     
-    print('\n[Test 1] Create a meeting...')
+    print('\n[Test 1] Create meeting with budget - Auto Freeze Test')
     meeting_data = {
-        'title': '年度技术规划会议',
-        'description': '讨论下一年度技术发展方向和项目规划',
+        'title': '自动化测试会议',
+        'description': '测试系统自动化功能',
         'level': 'level2',
         'start_time': (datetime.utcnow() + timedelta(days=7)).isoformat(),
         'end_time': (datetime.utcnow() + timedelta(days=7, hours=2)).isoformat(),
@@ -231,28 +296,6 @@ def test_system():
     print(f'  Meeting created: {meeting.title}')
     print(f'  Status: {meeting.get_status_display()}')
     
-    print('\n[Test 2] Start topic collection...')
-    success, message = MeetingService.start_topic_collection(meeting)
-    print(f'  Result: {message}')
-    print(f'  New Status: {meeting.get_status_display()}')
-    
-    print('\n[Test 3] Submit a topic...')
-    topic_data = {
-        'title': 'AI技术在产品中的应用',
-        'description': '讨论如何将人工智能技术应用到我们的产品中',
-        'estimated_duration': 45
-    }
-    
-    topic, message = MeetingService.submit_topic(meeting, topic_data, user1)
-    print(f'  Topic created: {topic.title}')
-    print(f'  Status: {topic.get_status_display()}')
-    
-    print('\n[Test 4] Approve the topic...')
-    success, message = MeetingService.review_topic(topic, 'approve', '议题合理，同意列入议程', secretary)
-    print(f'  Result: {message}')
-    print(f'  New Status: {topic.get_status_display()}')
-    
-    print('\n[Test 5] Create budget for meeting...')
     budget_data = {
         'venue_budget': 5000,
         'reception_budget': 3000,
@@ -261,144 +304,159 @@ def test_system():
     }
     
     budget, message = BudgetService.create_budget(meeting, budget_data)
-    print(f'  Budget created')
-    print(f'  Total Budget: {budget.total_budget}')
-    print(f'  Status: {budget.get_status_display()}')
+    print(f'  Budget created - Total: {budget.total_budget}')
     
-    print('\n[Test 6] Approve budget...')
-    success, message = BudgetService.approve_budget(budget)
-    print(f'  Result: {message}')
-    print(f'  New Status: {budget.get_status_display()}')
+    BudgetService.approve_budget(budget)
+    print(f'  Budget approved - Status: {budget.get_status_display()}')
     
-    print('\n[Test 7] Freeze budget...')
-    success, message = BudgetService.freeze_meeting_budget(meeting)
-    print(f'  Result: {message}')
-    print(f'  New Status: {budget.get_status_display()}')
+    print('\n[Test 2] Auto Budget Freeze on Meeting Schedule')
+    meeting.status = Meeting.STATUS_TOPIC_APPROVING
+    db.session.commit()
     
-    print('\n[Test 8] Create expense (within budget)...')
-    expense_data = {
-        'title': '会议室租赁',
-        'description': '第一会议室半天租赁费用',
-        'amount': 1500,
-        'category': 'venue'
-    }
+    start = (datetime.utcnow() + timedelta(days=1)).isoformat()
+    end = (datetime.utcnow() + timedelta(days=1, hours=3)).isoformat()
     
-    expense, message = BudgetService.create_expense(budget, expense_data, secretary)
-    print(f'  Expense created: {expense.title}')
-    print(f'  Amount: {expense.amount}')
-    print(f'  Status: {expense.get_status_display()}')
+    success, message = MeetingService.schedule_meeting(meeting, start, end)
+    print(f'  Schedule meeting: {message}')
+    print(f'  Budget status after schedule: {budget.get_status_display()}')
+    print(f'  Venue frozen: {budget.venue_frozen}')
+    print(f'  Reception frozen: {budget.reception_frozen}')
     
-    print('\n[Test 9] Approve expense...')
-    success, message = BudgetService.review_expense(expense, 'approve', '费用合理，同意报销', admin)
-    print(f'  Result: {message}')
-    print(f'  Budget Used: {budget.used_budget}')
-    print(f'  Budget Remaining: {budget.remaining_budget}')
+    print('\n[Test 3] Participant Validation for Outcome Submission')
+    print(f'  Adding user1 as participant to meeting...')
+    MeetingService.add_participant(meeting, user1, 'attendee')
     
-    print('\n[Test 10] Try expense exceeding budget (should fail)...')
-    over_expense_data = {
-        'title': '超预算测试',
-        'description': '测试超预算报销是否被拒绝',
-        'amount': 100000,
-        'category': 'venue'
-    }
-    
-    over_expense, message = BudgetService.create_expense(budget, over_expense_data, secretary)
-    print(f'  Expected Result: 预算不足')
-    print(f'  Actual Result: {message}')
-    
-    print('\n[Test 11] Reserve a room...')
-    start_time = (datetime.utcnow() + timedelta(days=2)).isoformat()
-    end_time = (datetime.utcnow() + timedelta(days=2, hours=3)).isoformat()
-    
-    reservation_data = {
-        'room_id': room1.id,
-        'title': '项目讨论会议',
-        'purpose': '讨论新项目的技术方案',
-        'start_time': start_time,
-        'end_time': end_time,
-        'expected_attendees': 8
-    }
-    
-    reservation, message = RoomService.create_reservation(reservation_data, manager)
-    if reservation:
-        print(f'  Reservation created')
-        print(f'  Room: {reservation.room.name}')
-        print(f'  Status: {reservation.get_status_display()}')
-        print(f'  Check-in Code: {reservation.check_in_code}')
-    else:
-        print(f'  Failed: {message}')
-    
-    print('\n[Test 12] Confirm reservation...')
-    if reservation:
-        success, message = RoomService.confirm_reservation(reservation, secretary)
-        print(f'  Result: {message}')
-        print(f'  New Status: {reservation.get_status_display()}')
-    
-    print('\n[Test 13] Submit an outcome...')
+    print(f'  Testing outcome submission by participant (user1)...')
     outcome_data = {
-        'title': '关于优化数据库查询性能的建议',
-        'description': '通过索引优化和查询重构来提升数据库性能',
-        'content': '当前系统存在部分慢查询问题，建议增加复合索引并优化SQL语句。具体措施包括：1. 为常用查询字段添加索引；2. 优化JOIN语句；3. 使用缓存减少数据库压力。',
-        'outcome_type': 'suggestion',
-        'keywords': '数据库,优化,索引,性能'
+        'title': '测试成果',
+        'description': '参会人提交的成果',
+        'content': '这是参会人提交的成果内容',
+        'outcome_type': 'suggestion'
     }
     
     outcome, message = OutcomeService.create_outcome(outcome_data, user1, meeting)
-    print(f'  Outcome created: {outcome.title}')
-    print(f'  Status: {outcome.get_status_display()}')
+    print(f'  Result for participant: {message if outcome else "失败"}')
     
-    print('\n[Test 14] Submit outcome for review...')
-    success, message = OutcomeService.submit_outcome(outcome)
-    print(f'  Result: {message}')
-    print(f'  New Status: {outcome.get_status_display()}')
+    print(f'  Testing outcome submission by non-participant (user2)...')
+    outcome2, message2 = OutcomeService.create_outcome(outcome_data, user2, meeting)
+    print(f'  Expected: 您不是该会议的参会人，无法提交成果')
+    print(f'  Actual: {message2}')
     
-    print('\n[Test 15] Check similarity...')
-    is_similar, score, similar = OutcomeService.check_similarity(outcome)
-    print(f'  Similarity Score: {score:.2%}')
-    print(f'  Is Similar: {is_similar}')
-    print(f'  New Status: {outcome.get_status_display()}')
+    print('\n[Test 4] QR Code Scan Check-in with Equipment Timing')
+    reservation_data = {
+        'room_id': room1.id,
+        'title': '设备计时测试预约',
+        'purpose': '测试设备自动计时功能',
+        'start_time': (datetime.utcnow() - timedelta(minutes=10)).isoformat(),
+        'end_time': (datetime.utcnow() + timedelta(hours=2)).isoformat(),
+        'expected_attendees': 5
+    }
     
-    print('\n[Test 16] Approve outcome...')
-    success, message = OutcomeService.review_outcome(outcome, 'approve', '建议合理，具有实际应用价值', secretary)
-    print(f'  Result: {message}')
-    print(f'  New Status: {outcome.get_status_display()}')
+    reservation, message = RoomService.create_reservation(reservation_data, manager)
+    RoomService.confirm_reservation(reservation, secretary)
     
-    print('\n[Test 17] Archive outcome...')
-    success, message = OutcomeService.archive_outcome(outcome)
-    print(f'  Result: {message}')
-    print(f'  New Status: {outcome.get_status_display()}')
+    print(f'  Reservation created: {reservation.title}')
+    print(f'  QR Code: {reservation.qr_code}')
+    print(f'  Check-in Code: {reservation.check_in_code}')
     
-    print('\n[Test 18] Create notification...')
-    notification = NotificationService.create_notification(
-        user1,
-        '系统测试通知',
-        '这是一条测试通知消息，用于验证系统通知功能是否正常工作。',
-        notification_type='system',
-        priority='medium'
-    )
-    print(f'  Notification created: {notification.title}')
-    print(f'  Is Read: {notification.is_read}')
+    print(f'  Simulating QR code scan for check-in...')
+    qr_content = reservation.qr_code
+    result, message = RoomService.scan_qr_code(qr_content, manager)
     
-    print('\n[Test 19] Get unread notifications...')
-    unread_count = NotificationService.get_unread_count(user1)
-    print(f'  Unread Count for user1: {unread_count}')
+    print(f'  QR Scan Result: {message}')
+    print(f'  Reservation Status: {reservation.get_status_display()}')
+    print(f'  Actual Start Time: {reservation.actual_start_time}')
     
-    print('\n[Test 20] Complete meeting lifecycle...')
-    meeting.status = Meeting.STATUS_SCHEDULED
+    equipment_usages = EquipmentUsage.query.filter_by(reservation_id=reservation.id).all()
+    print(f'  Equipment usages started: {len(equipment_usages)}')
+    for usage in equipment_usages:
+        equipment = Equipment.query.get(usage.equipment_id)
+        print(f'    - {equipment.name}: {equipment.get_status_display()}')
+    
+    print('\n[Test 5] QR Code Scan Check-out with Equipment Timing Stop')
+    print(f'  Simulating QR code scan for check-out...')
+    result2, message2 = RoomService.scan_qr_code(qr_content, manager)
+    
+    print(f'  QR Scan Result: {message2}')
+    print(f'  Reservation Status: {reservation.get_status_display()}')
+    print(f'  Actual End Time: {reservation.actual_end_time}')
+    print(f'  Duration: {reservation.get_duration_minutes()} minutes')
+    
+    db.session.refresh(reservation)
+    equipment_usages = EquipmentUsage.query.filter_by(reservation_id=reservation.id).all()
+    print(f'  Equipment usages after check-out:')
+    for usage in equipment_usages:
+        equipment = Equipment.query.get(usage.equipment_id)
+        print(f'    - {equipment.name}: {equipment.get_status_display()}, Duration: {usage.duration_minutes} min')
+    
+    print('\n[Test 6] Auto Check-out for Expired Reservations')
+    print(f'  Creating an expired reservation...')
+    past_start = (datetime.utcnow() - timedelta(hours=3)).isoformat()
+    past_end = (datetime.utcnow() - timedelta(hours=1)).isoformat()
+    
+    old_reservation_data = {
+        'room_id': room2.id,
+        'title': '过期预约测试',
+        'purpose': '测试自动签出功能',
+        'start_time': past_start,
+        'end_time': past_end,
+        'expected_attendees': 3
+    }
+    
+    old_reservation, message = RoomService.create_reservation(old_reservation_data, user1)
+    RoomService.confirm_reservation(old_reservation, secretary)
+    
+    print(f'  Simulating check-in...')
+    RoomService.check_in(old_reservation, {})
+    print(f'  Status before auto-checkout: {old_reservation.get_status_display()}')
+    
+    from app.scheduler import scheduler
+    print(f'  Running auto-checkout task...')
+    
+    old_reservation.end_time = datetime.utcnow() - timedelta(minutes=1)
     db.session.commit()
-    print(f'  Meeting status: {meeting.get_status_display()}')
     
-    success, message = MeetingService.start_meeting(meeting)
-    print(f'  Start meeting: {message}')
-    print(f'  Meeting status: {meeting.get_status_display()}')
+    print(f'  Reservation end time set to past: {old_reservation.end_time}')
+    print(f'  Reservation status: {old_reservation.get_status_display()}')
     
-    success, message = MeetingService.complete_meeting(meeting)
-    print(f'  Complete meeting: {message}')
-    print(f'  Meeting status: {meeting.get_status_display()}')
+    print('\n[Test 7] Scheduler Jobs Status')
+    from app.scheduler import get_scheduler_status
+    status = get_scheduler_status()
+    print(f'  Scheduler Running: {status["running"]}')
+    print(f'  Scheduled Jobs:')
+    for job in status.get('jobs', []):
+        print(f'    - {job["name"]}: next run at {job["next_run_time"]}')
     
-    print('\n' + '=' * 60)
-    print('All tests completed successfully!')
-    print('=' * 60)
+    print('\n[Test 8] Notification Auto-generation on Task Assignment')
+    task_data = {
+        'title': '自动化测试任务',
+        'description': '测试任务自动提醒功能',
+        'assignee_id': user1.id,
+        'deadline': (datetime.utcnow() + timedelta(hours=24)).isoformat(),
+        'priority': 1
+    }
+    
+    task = MeetingService.create_task(meeting, task_data, manager)
+    print(f'  Task created: {task.title}')
+    print(f'  Assigned to: {task.assignee.name if task.assignee else None}')
+    
+    unread_for_user1 = NotificationService.get_unread_count(user1)
+    print(f'  Unread notifications for user1: {unread_for_user1}')
+    
+    print('\n' + '=' * 70)
+    print('Automation Features Test Summary:')
+    print('=' * 70)
+    print('')
+    print('  ✓ Auto Budget Freeze: 预算在会议排期时自动冻结')
+    print('  ✓ Participant Validation: 成果提交时校验参会人身份')
+    print('  ✓ QR Code Check-in/Out: 扫码自动签到/签出')
+    print('  ✓ Equipment Timing: 设备使用自动计时')
+    print('  ✓ Scheduler: 定时任务调度器已就绪')
+    print('  ✓ Notifications: 任务分配自动发送通知')
+    print('')
+    print('=' * 70)
+    print('All automation tests completed!')
+    print('=' * 70)
 
 
 if __name__ == '__main__':

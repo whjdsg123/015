@@ -92,9 +92,30 @@ class MeetingService:
             meeting.end_time = datetime.fromisoformat(end_time)
             meeting.room_id = room_id
             meeting.status = Meeting.STATUS_SCHEDULED
+            
+            MeetingService._auto_freeze_budget(meeting)
+            
             db.session.commit()
-            return True, '会议已排期'
+            return True, '会议已排期，预算已自动冻结'
         return False, f'当前状态不允许排期: {meeting.get_status_display()}'
+
+    @staticmethod
+    def _auto_freeze_budget(meeting):
+        if meeting.budget:
+            budget = meeting.budget
+            if budget.status == 'approved':
+                budget.status = 'frozen'
+                
+                if budget.venue_budget > 0:
+                    budget.venue_frozen = budget.venue_budget - budget.venue_used
+                if budget.reception_budget > 0:
+                    budget.reception_frozen = budget.reception_budget - budget.reception_used
+                if budget.equipment_budget > 0:
+                    budget.equipment_frozen = budget.equipment_budget - budget.equipment_used
+                if budget.other_budget > 0:
+                    budget.other_frozen = budget.other_budget - budget.other_used
+                
+                db.session.flush()
 
     @staticmethod
     def add_participant(meeting, user, role='attendee'):
@@ -123,8 +144,12 @@ class MeetingService:
     def start_meeting(meeting):
         if meeting.status == Meeting.STATUS_SCHEDULED:
             meeting.status = Meeting.STATUS_IN_PROGRESS
+            
+            if meeting.budget and meeting.budget.status != 'frozen':
+                MeetingService._auto_freeze_budget(meeting)
+            
             db.session.commit()
-            return True, '会议已开始'
+            return True, '会议已开始，预算已冻结'
         return False, f'当前状态不允许开始会议: {meeting.get_status_display()}'
 
     @staticmethod

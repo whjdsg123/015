@@ -2,8 +2,9 @@ from datetime import datetime, timedelta
 import uuid
 import random
 import string
+import json
 from app import db
-from app.models import Room, Equipment, Reservation, UsageLog, Meeting
+from app.models import Room, Equipment, Reservation, UsageLog, Meeting, EquipmentUsage
 
 
 class RoomService:
@@ -162,6 +163,8 @@ class RoomService:
         if not success:
             return False, '签到失败'
         
+        RoomService._start_equipment_usage(reservation)
+        
         log = UsageLog(
             reservation_id=reservation.id,
             room_id=reservation.room_id,
@@ -172,7 +175,46 @@ class RoomService:
         db.session.add(log)
         db.session.commit()
         
-        return True, '签到成功'
+        return True, '签到成功，设备已自动开启计时'
+
+    @staticmethod
+    def _start_equipment_usage(reservation):
+        room = reservation.room
+        if not room:
+            return
+        
+        equipment_list = room.equipment.filter_by(
+            status=Equipment.STATUS_AVAILABLE
+        ).all()
+        
+        selected_equipment_ids = []
+        if reservation.equipment_ids:
+            try:
+                selected_equipment_ids = json.loads(reservation.equipment_ids)
+                if isinstance(selected_equipment_ids, str):
+                    selected_equipment_ids = [int(x.strip()) for x in selected_equipment_ids.split(',') if x.strip()]
+            except (json.JSONDecodeError, ValueError):
+                selected_equipment_ids = []
+        
+        for equipment in equipment_list:
+            should_start = True
+            if selected_equipment_ids and equipment.id not in selected_equipment_ids:
+                should_start = False
+            
+            if should_start:
+                equipment.status = Equipment.STATUS_IN_USE
+                
+                usage = EquipmentUsage(
+                    reservation_id=reservation.id,
+                    equipment_id=equipment.id,
+                    room_id=room.id,
+                    user_id=reservation.user_id,
+                    status=EquipmentUsage.STATUS_IN_USE,
+                    notes=f'签到时自动启动设备使用计时'
+                )
+                db.session.add(usage)
+        
+        db.session.flush()
 
     @staticmethod
     def check_out(reservation):
@@ -183,17 +225,135 @@ class RoomService:
         if not success:
             return False, '签出失败'
         
+        usage_summary = RoomService._end_equipment_usage(reservation)
+        
         log = UsageLog(
             reservation_id=reservation.id,
             room_id=reservation.room_id,
             user_id=reservation.user_id,
             action=UsageLog.ACTION_CHECK_OUT,
-            details=f'签出成功，使用时长: {reservation.get_duration_minutes()} 分钟'
+            details=f'签出成功，使用时长: {reservation.get_duration_minutes()} 分钟。设备使用统计: {usage_summary}'
         )
         db.session.add(log)
         db.session.commit()
         
-        return True, '签出成功'
+        return True, f'签出成功，{usage_summary}'
+
+    @staticmethod
+    def _end_equipment_usage(reservation):
+        room = reservation.room
+        if not room:
+            return '无设备使用记录'
+        
+        usages = EquipmentUsage.query.filter_by(
+            reservation_id=reservation.id,
+            status=EquipmentUsage.STATUS_IN_USE
+        ).all()
+        
+        stopped_count = 0
+        total_minutes = 0
+        
+        for usage in usages:
+            if usage.end_usage():
+                stopped_count += 1
+                total_minutes += usage.duration_minutes
+                
+                equipment = Equipment.query.get(usage.equipment_id)
+                if equipment:
+                    equipment.status = Equipment.STATUS_AVAILABLE
+        
+        if stopped_count > 0:
+            return f'{stopped_count} 台设备已关闭，累计使用 {total_minutes} 分钟'
+        else:
+            return '无设备使用'
+
+    @staticmethod
+    def scan_qr_code(qr_content, user):
+        if not qr_content:
+            return None, '二维码内容为空'
+        
+        parts = qr_content.split('_')
+        if len(parts) < 3:
+            return None, '无效的二维码格式'
+        
+        type_ = parts[1] if len(parts) > 1 else None
+        
+        if type_ == 'reservation':
+            reservation_id = parts[2] if len(parts) > 2 else None
+            if not reservation_id or not reservation_id.isdigit():
+                return None, '无效的预约ID'
+            
+            reservation = Reservation.query.get(int(reservation_id))
+            if not reservation:
+                return None, '预约不存在'
+            
+            if reservation.user_id != user.id and not user.can('manage_rooms'):
+                return None, '您不是该预约的持有人'
+            
+            if reservation.status == Reservation.STATUS_CONFIRMED:
+                success, message = RoomService.check_in(reservation, {})
+                return {
+                    'type': 'check_in',
+                    'reservation': reservation,
+                    'message': message
+                }, message
+            elif reservation.status == Reservation.STATUS_IN_USE:
+                success, message = RoomService.check_out(reservation)
+                return {
+                    'type': 'check_out',
+                    'reservation': reservation,
+                    'message': message
+                }, message
+            else:
+                return None, f'预约当前状态为: {reservation.get_status_display()}'
+        
+        elif type_ == 'room':
+            room_id = parts[2] if len(parts) > 2 else None
+            if not room_id or not room_id.isdigit():
+                return None, '无效的会议室ID'
+            
+            room = Room.query.get(int(room_id))
+            if not room:
+                return None, '会议室不存在'
+            
+            now = datetime.utcnow()
+            active_reservation = Reservation.query.filter(
+                Reservation.room_id == room.id,
+                Reservation.status == Reservation.STATUS_CONFIRMED,
+                Reservation.start_time <= now + timedelta(minutes=30),
+                Reservation.end_time > now
+            ).order_by(Reservation.start_time).first()
+            
+            if active_reservation:
+                if active_reservation.user_id == user.id or user.can('manage_rooms'):
+                    success, message = RoomService.check_in(active_reservation, {})
+                    return {
+                        'type': 'check_in',
+                        'reservation': active_reservation,
+                        'message': message
+                    }, message
+                else:
+                    return None, '您不是该预约的持有人'
+            else:
+                in_use_reservation = Reservation.query.filter(
+                    Reservation.room_id == room.id,
+                    Reservation.status == Reservation.STATUS_IN_USE
+                ).first()
+                
+                if in_use_reservation:
+                    if in_use_reservation.user_id == user.id or user.can('manage_rooms'):
+                        success, message = RoomService.check_out(in_use_reservation)
+                        return {
+                            'type': 'check_out',
+                            'reservation': in_use_reservation,
+                            'message': message
+                        }, message
+                    else:
+                        return None, '您不是该预约的持有人'
+                else:
+                    return None, '该会议室当前没有有效的预约'
+        
+        return None, '未知的二维码类型'
 
     @staticmethod
     def extend_reservation(reservation, new_end_time):

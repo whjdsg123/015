@@ -430,3 +430,72 @@ def get_room_usage_logs(room_id):
             } for l in logs
         ]
     })
+
+
+@rooms.route('/scan-qr', methods=['POST'])
+@login_required
+def scan_qr_code():
+    data = request.get_json()
+    qr_content = data.get('qr_content')
+    
+    if not qr_content:
+        return jsonify({'error': 'qr_content is required'}), 400
+    
+    result, message = RoomService.scan_qr_code(qr_content, current_user)
+    
+    if not result:
+        return jsonify({'error': message}), 400
+    
+    reservation = result.get('reservation')
+    action_type = result.get('type')
+    
+    return jsonify({
+        'type': action_type,
+        'message': message,
+        'reservation': {
+            'id': reservation.id,
+            'room_name': reservation.room.name if reservation.room else None,
+            'title': reservation.title,
+            'status': reservation.get_status_display(),
+            'actual_start_time': str(reservation.actual_start_time) if reservation.actual_start_time else None,
+            'actual_end_time': str(reservation.actual_end_time) if reservation.actual_end_time else None,
+            'duration_minutes': reservation.get_duration_minutes()
+        } if reservation else None
+    })
+
+
+@rooms.route('/equipment-usages', methods=['GET'])
+@login_required
+def list_equipment_usages():
+    from app.models import EquipmentUsage
+    
+    reservation_id = request.args.get('reservation_id', type=int)
+    equipment_id = request.args.get('equipment_id', type=int)
+    
+    query = EquipmentUsage.query
+    
+    if reservation_id:
+        query = query.filter_by(reservation_id=reservation_id)
+    if equipment_id:
+        query = query.filter_by(equipment_id=equipment_id)
+    
+    query = query.order_by(EquipmentUsage.start_time.desc())
+    usages = query.all()
+    
+    return jsonify({
+        'equipment_usages': [
+            {
+                'id': u.id,
+                'reservation_id': u.reservation_id,
+                'equipment_id': u.equipment_id,
+                'equipment_name': Equipment.query.get(u.equipment_id).name if u.equipment_id else None,
+                'room_id': u.room_id,
+                'user': u.user.name if u.user else None,
+                'start_time': str(u.start_time),
+                'end_time': str(u.end_time) if u.end_time else None,
+                'duration_minutes': u.duration_minutes,
+                'status': u.get_status_display(),
+                'notes': u.notes
+            } for u in usages
+        ]
+    })

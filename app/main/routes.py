@@ -6,6 +6,37 @@ from app.services.notification_service import NotificationService
 from datetime import datetime, timedelta
 
 
+@main.route('/scheduler/status')
+@login_required
+def scheduler_status():
+    if not current_user.can('send_notifications'):
+        return jsonify({'error': 'Permission denied'}), 403
+    
+    from app.scheduler import get_scheduler_status
+    status = get_scheduler_status()
+    
+    return jsonify(status)
+
+
+@main.route('/scheduler/run-now/<job_id>', methods=['POST'])
+@login_required
+def run_scheduler_job_now(job_id):
+    if not current_user.can('send_notifications'):
+        return jsonify({'error': 'Permission denied'}), 403
+    
+    from app.scheduler import scheduler
+    
+    job = scheduler.get_job(job_id)
+    if not job:
+        return jsonify({'error': f'Job {job_id} not found'}), 404
+    
+    try:
+        job.func()
+        return jsonify({'message': f'Job {job_id} executed successfully'})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @main.route('/')
 @main.route('/index')
 @login_required

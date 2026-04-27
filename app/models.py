@@ -909,6 +909,48 @@ class UsageLog(db.Model):
         return f'<UsageLog {self.action}, Reservation:{self.reservation_id}>'
 
 
+class EquipmentUsage(db.Model):
+    __tablename__ = 'equipment_usages'
+    id = db.Column(db.Integer, primary_key=True)
+    reservation_id = db.Column(db.Integer, db.ForeignKey('reservations.id'))
+    equipment_id = db.Column(db.Integer, db.ForeignKey('equipment.id'))
+    room_id = db.Column(db.Integer, db.ForeignKey('rooms.id'))
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'))
+    
+    start_time = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    end_time = db.Column(db.DateTime)
+    duration_minutes = db.Column(db.Integer, default=0)
+    
+    STATUS_IN_USE = 'in_use'
+    STATUS_COMPLETED = 'completed'
+    
+    status = db.Column(db.String(32), default=STATUS_IN_USE)
+    
+    notes = db.Column(db.Text)
+    
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def get_status_display(self):
+        status_names = {
+            self.STATUS_IN_USE: '使用中',
+            self.STATUS_COMPLETED: '已完成'
+        }
+        return status_names.get(self.status, self.status)
+
+    def end_usage(self):
+        if self.status == self.STATUS_IN_USE:
+            self.status = self.STATUS_COMPLETED
+            self.end_time = datetime.utcnow()
+            if self.start_time and self.end_time:
+                delta = self.end_time - self.start_time
+                self.duration_minutes = int(delta.total_seconds() / 60)
+            return True
+        return False
+
+    def __repr__(self):
+        return f'<EquipmentUsage Equipment:{self.equipment_id}, Status:{self.status}>'
+
+
 class Notification(db.Model):
     __tablename__ = 'notifications'
     id = db.Column(db.Integer, primary_key=True)

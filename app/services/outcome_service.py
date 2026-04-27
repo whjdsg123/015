@@ -1,15 +1,48 @@
 from datetime import datetime
 import hashlib
 from app import db
-from app.models import Outcome, OutcomeAttachment, User, Meeting
+from app.models import Outcome, OutcomeAttachment, User, Meeting, MeetingParticipant
 from flask import current_app
 
 
 class OutcomeService:
     @staticmethod
+    def is_valid_participant(user, meeting_id=None, meeting=None):
+        if meeting_id:
+            meeting = Meeting.query.get(meeting_id)
+        if not meeting:
+            return False, '会议不存在'
+        
+        if meeting.creator_id == user.id:
+            return True, '会议创建者'
+        
+        if meeting.secretary_id == user.id:
+            return True, '会议秘书'
+        
+        participant = MeetingParticipant.query.filter_by(
+            meeting_id=meeting.id,
+            user_id=user.id
+        ).first()
+        
+        if participant and participant.status in [
+            MeetingParticipant.STATUS_ACCEPTED,
+            MeetingParticipant.STATUS_TENTATIVE
+        ]:
+            return True, f'参会人 ({participant.get_role_display()})'
+        
+        return False, '您不是该会议的参会人，无法提交成果'
+
+    @staticmethod
     def create_outcome(data, submitter, meeting=None):
+        meeting_id = meeting.id if meeting else data.get('meeting_id')
+        
+        if meeting_id:
+            is_valid, message = OutcomeService.is_valid_participant(submitter, meeting_id=meeting_id)
+            if not is_valid:
+                return None, message
+        
         outcome = Outcome(
-            meeting_id=meeting.id if meeting else data.get('meeting_id'),
+            meeting_id=meeting_id,
             submitter_id=submitter.id,
             title=data.get('title'),
             description=data.get('description'),
@@ -28,6 +61,15 @@ class OutcomeService:
     def submit_outcome(outcome):
         if outcome.status != Outcome.STATUS_DRAFT:
             return False, '只有草稿状态可以提交'
+        
+        if outcome.meeting_id:
+            submitter = User.query.get(outcome.submitter_id)
+            if submitter:
+                is_valid, message = OutcomeService.is_valid_participant(
+                    submitter, meeting_id=outcome.meeting_id
+                )
+                if not is_valid:
+                    return False, message
         
         outcome.status = Outcome.STATUS_SUBMITTED
         db.session.commit()
